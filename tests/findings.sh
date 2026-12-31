@@ -24,7 +24,8 @@ run_step() {
   printf '%s' "$1" > "$reply"
   rc=0
   : > "$work/summary.md"
-  (cd "$repo" && RUNNER_TEMP="$work/rt" GITHUB_STEP_SUMMARY="$work/summary.md" bash -eo pipefail "$work/step.sh") > "$work/step.out" 2>&1 || rc=$?
+  : > "$work/output"
+  (cd "$repo" && RUNNER_TEMP="$work/rt" GITHUB_STEP_SUMMARY="$work/summary.md" GITHUB_OUTPUT="$work/output" bash -eo pipefail "$work/step.sh") > "$work/step.out" 2>&1 || rc=$?
 }
 # json_is <expected compact JSON>: findings.json holds exactly this.
 json_is() { [ "$(jq -c . "$result")" = "$1" ]; }
@@ -69,20 +70,54 @@ run_step "\`\`\`json
 check "a block left open by a stopped run: the closed blocks are kept, the open one is not" \
   '[ "$rc" = 0 ] && json_is "[{\"path\":\"src/a.txt\",\"line\":3,\"severity\":\"high\",\"title\":\"Title A\",\"body\":\"Body A\"}]"'
 
-rejects "one closed block that is not an array, beside a good one" "REPLYMARK
-\`\`\`json
+for bad in '{"path": "src/b.txt"}' 'null' '[{"path": "src/b.txt", "line": "1"}]' '' "[$b1] [$b1]"; do
+  run_step "\`\`\`json
 [$a1]
 \`\`\`
 \`\`\`json
+$bad
+\`\`\`"
+  check "a closed block that is not one findings array ($bad) beside a good one: the good one is kept, the bad one counted" \
+    '[ "$rc" = 0 ] && json_is "[$(jq -c . <<< "$a1")]" && grep -qx "::warning::1 of 2 json blocks in the reply are not findings JSON; their findings are not filed" "$work/step.out" && grep -qx "devin-audit: 1 of 2 json blocks were not findings JSON and were skipped" "$work/summary.md"'
+done
+run_step "\`\`\`json
+[$a1]
+\`\`\`"
+check "every block good: no warning about skipped blocks" '[ "$rc" = 0 ] && ! grep -q "::warning::" "$work/step.out" && ! grep -q "skipped" "$work/summary.md"'
+rejects "every closed block bad" "REPLYMARK
+\`\`\`json
 {\"path\": \"src/b.txt\"}
 \`\`\`"
-stopped="devin-audit: Devin was stopped before it finished; only the findings it wrote before then are filed"
+rejects "only a block of another language, holding an array" "REPLYMARK
+\`\`\`text
+[$a1]
+\`\`\`"
+run_step "\`\`\`bash
+echo hi
+\`\`\`
+\`\`\`json
+[$a1]
+\`\`\`
+\`\`\`text
+[$b1]
+\`\`\`"
+check "blocks of other languages beside a json block: only the json block is read" '[ "$rc" = 0 ] && json_is "[$(jq -c . <<< "$a1")]"'
+run_step "[$a1]
+END OF REVIEW"
+check "no block, then the done line: the rest of the reply is read whole" '[ "$rc" = 0 ] && json_is "[$(jq -c . <<< "$a1")]"'
+stopped="devin-audit: Devin did not finish the audit; only the findings it wrote before it stopped are filed"
 run_step "[$a1]"
-check "a run that finished: the summary does not say it was stopped" '[ "$rc" = 0 ] && ! grep -qxF "$stopped" "$work/summary.md"'
-printf '%s' "[$a1]" > "$reply"; : > "$(dirname "$reply")/timed-out"
-rc=0; : > "$work/summary.md"
-(cd "$repo" && RUNNER_TEMP="$work/rt" GITHUB_STEP_SUMMARY="$work/summary.md" bash -eo pipefail "$work/step.sh") > "$work/step.out" 2>&1 || rc=$?
-check "a run that was stopped: its findings are kept and the summary says it was stopped" '[ "$rc" = 0 ] && json_is "[$(jq -c . <<< "$a1")]" && grep -qxF "$stopped" "$work/summary.md"'
+check "a run that finished: the summary does not say it stopped, and no stopped output" '[ "$rc" = 0 ] && ! grep -qxF "$stopped" "$work/summary.md" && [ ! -s "$work/output" ]'
+partial="\`\`\`json
+[$a1]
+\`\`\`
+\`\`\`json
+[$b1, {\"path\": \"src/b.txt\""
+rm -rf "$work/rt"; mkdir -p "$(dirname "$reply")"; printf '%s' "$partial" > "$reply"; : > "$(dirname "$reply")/stopped"
+rc=0; : > "$work/summary.md"; : > "$work/output"
+(cd "$repo" && RUNNER_TEMP="$work/rt" GITHUB_STEP_SUMMARY="$work/summary.md" GITHUB_OUTPUT="$work/output" bash -eo pipefail "$work/step.sh") > "$work/step.out" 2>&1 || rc=$?
+check "a run that stopped: the closed block is kept, the summary says it stopped, and the step outputs stopped=true" \
+  '[ "$rc" = 0 ] && json_is "[$(jq -c . <<< "$a1")]" && grep -qxF "$stopped" "$work/summary.md" && [ "$(cat "$work/output")" = "stopped=true" ]'
 
 run_step ""
 check "an empty reply: fails with an error annotation and writes no findings, not zero findings" '[ "$rc" = 1 ] && grep -q "^::error::" "$work/step.out" && [ ! -e "$result" ]'

@@ -1,4 +1,4 @@
-name: review
+name: audit
 
 # Called from each repository's schedule or workflow_dispatch workflow (see README). Kept in one
 # place so the Devin version, its permissions or the prompt is changed once, not per repository.
@@ -56,6 +56,7 @@ jobs:
       issues: read
     outputs:
       slug: ${{ steps.inputs.outputs.slug }}
+      stopped: ${{ steps.findings.outputs.stopped }}
     steps:
       # An unset variable passed as the model still satisfies the input.
       - name: Check the inputs
@@ -249,9 +250,9 @@ jobs:
 
           Report real problems a careful senior reviewer would raise: bugs, security issues, data loss, race conditions, broken error handling, documentation that contradicts the code. Do not report style, naming or formatting unless the instructions below ask for it. Report each problem once, at the line where it is best fixed. Only report what you verified by reading the code; if you are not sure, leave it out.
 
-          The review has a time limit, and only findings already written out when it ends are kept. So do not hold findings back until the end: after every 5 files you read, stop and write a fenced json block with the problems you verified in them (an empty array [] if there were none), then go on reading. Each block holds a JSON array of findings not written in an earlier block; each element is
+          The review has a time limit, and only findings already written out when it ends are kept. So do not hold findings back until the end: after every 5 files you read, write a fenced json block with the problems you verified in them (an empty array [] if there were none), then keep reading in the same turn. Writing a block does not end the review; only the line END OF REVIEW does. Each block holds a JSON array of findings not written in an earlier block; each element is
           {"path": "<path relative to /repo>", "line": <line number>, "severity": "high" | "medium" | "low", "title": "<one line, Japanese>", "body": "<what is wrong, why it matters, how to fix it; Japanese, markdown allowed>"}.
-          Use json blocks for findings only. When you have read everything, end with a fenced json block holding the findings not yet written, or [] if there are none, and write nothing after it.
+          Use json blocks for findings only. When you have read everything, write a last fenced json block holding the findings not yet written, or [] if there are none, then a line of its own saying END OF REVIEW, and nothing after it.
           EOF
           printf '\nThe repository belongs to %s. Its own reusable workflows and actions (uses: %s/...) are referenced by @main on purpose; do not report that they are not pinned to a commit.\n' "$REPO_OWNER" "$REPO_OWNER" >> "$home/prompt.md"
           if [ -s "$home/instructions.md" ]; then
@@ -298,15 +299,21 @@ jobs:
           npm install -g "devin@$2" || exit 1
           attempt=1
           : > /devin-home/out/stderr.log
+          rm -f /devin-home/out/stopped
+          # The prompt has Devin write its findings in json blocks while it reads and end with a
+          # line saying it is done; a closed block is one it finished writing.
+          closed() { awk '/^```[Jj][Ss][Oo][Nn][ \t\r]*$/ { b = 1; next } b && /^```[ \t\r]*$/ { f = 1; exit } END { exit !f }' /devin-home/out/reply.md; }
+          done_line() { grep -qxE 'END OF REVIEW[[:space:]]*' /devin-home/out/reply.md; }
           while :; do
             rc=0
             timeout -k 30 40m devin --process-model in-process -p --respect-workspace-trust false --model "$1" --prompt-file /devin-home/prompt.md \
               < /dev/null > /devin-home/out/reply.md 2> /devin-home/attempt.err || rc=$?
             { echo "--- attempt $attempt exit $rc"; cat /devin-home/attempt.err; } >> /devin-home/out/stderr.log
             # swe-2-1-max often ends its turn with no reply; any other failure is not retried,
-            # and a timeout is not either: the next attempt would only run into it again.
+            # and a timeout is not either: the next attempt would only run into it again. Nor is an
+            # attempt that closed a block: a retry would overwrite the findings in it.
             if [ "$rc" != 124 ] && [ "$rc" != 137 ] && [ "$attempt" -lt 3 ] && grep -qF 'The model ended its turn without a response' /devin-home/attempt.err \
-              && { [ "$rc" != 0 ] || [ ! -s /devin-home/out/reply.md ]; }; then
+              && { [ "$rc" != 0 ] || [ ! -s /devin-home/out/reply.md ]; } && ! closed; then
               echo "attempt $attempt ended without a response (exit $rc); retrying"
               attempt=$((attempt + 1))
               continue
@@ -314,12 +321,13 @@ jobs:
             break
           done
           tail -n 50 /devin-home/out/stderr.log
-          [ "$rc" = 0 ] && [ -s /devin-home/out/reply.md ] && exit 0
-          # The prompt has Devin write its findings in json blocks while it reads, so a run stopped
-          # at the limit keeps the blocks it closed; only one that closed none has lost them all.
-          if { [ "$rc" = 124 ] || [ "$rc" = 137 ]; } && awk '/^```[Jj][Ss][Oo][Nn][ \t\r]*$/ { b = 1; next } b && /^```[ \t\r]*$/ { f = 1; exit } END { exit !f }' /devin-home/out/reply.md; then
-            echo "::warning::Devin was stopped before it finished (exit $rc); the findings it wrote before then are filed"
-            : > /devin-home/out/timed-out
+          if [ "$rc" = 0 ] && [ -s /devin-home/out/reply.md ] && { done_line || ! closed; }; then exit 0; fi
+          # Stopped at the limit, failed on the way, or ended its turn before the done line (seen
+          # once in three runs on 3000.17.27): the closed blocks are filed, and the issues job
+          # fails afterwards so the unread rest does not pass as a clean audit.
+          if closed; then
+            echo "::warning::Devin did not finish the audit (exit $rc); the findings it wrote before it stopped are filed"
+            : > /devin-home/out/stopped
             exit 0
           fi
           case "$rc" in
@@ -404,26 +412,29 @@ jobs:
               fail("Devin read no file of the repository; nothing is filed")
           EOF
       - name: Read the findings
+        id: findings
         shell: bash
         run: |
           reply="$RUNNER_TEMP/devin-audit/home/out/reply.md"
           result="$RUNNER_TEMP/devin-audit/findings.json"
           [ -f "$reply" ] || { echo "::error::$reply does not exist"; exit 1; }
-          # The prompt asks for findings in json blocks written while reading, so every closed block
-          # counts; one left open by a stopped run is not. A reply with no block is read whole.
-          if ! block=$(awk '
+          # The prompt asks for findings in json blocks written while reading. Each closed block is
+          # checked on its own, so a malformed one costs only its own findings; one left open by a
+          # stopped run is not read. A reply with no block is read whole, the done line aside.
+          blocks=$(mktemp -d) || exit 1
+          awk -v dir="$blocks" '
             /^```[Jj][Ss][Oo][Nn][ \t\r]*$/ { inblock = 1; cur = ""; next }
-            inblock && /^```[ \t\r]*$/ { inblock = 0; all = all cur; found = 1; next }
+            inblock && /^```[ \t\r]*$/ { inblock = 0; f = sprintf("%s/%06d", dir, ++n); printf "%s", cur > f; close(f); next }
             inblock { cur = cur $0 "\n" }
-            END { printf "%s", all; exit !found }
-          ' "$reply"); then
-            block=$(cat "$reply")
+          ' "$reply"
+          if [ -z "$(ls -A "$blocks")" ]; then
+            grep -vxE 'END OF REVIEW[[:space:]]*' "$reply" > "$blocks/000001" || true
           fi
           # An issue title is one line, so a control character in it is refused. GitHub refuses
           # an issue body over 65536 characters, and the footer needs room too.
-          if ! findings=$(jq -sce '
-            if length > 0 and all(.[]; type == "array") then add else error("not a findings array") end
-            | if all(.[];
+          # shellcheck disable=SC2016
+          filter='
+            if type == "array" and all(.[];
               type == "object"
               and (.path | type) == "string"
               and (.line | type) == "number" and .line >= 1 and .line == (.line | floor)
@@ -432,8 +443,19 @@ jobs:
               and ((.title | gsub("^\\s+|\\s+$"; "")) | test("[\u0000-\u001f\u007f]") | not)
               and (.body | type) == "string" and (.body | length) <= 60000)
             then map(.title |= gsub("^\\s+|\\s+$"; "") | .line |= floor | .path |= sub("^(/repo/|\\./)"; ""))
-            else error("not a findings array") end
-          ' <<< "$block" 2> /dev/null); then
+            else error("not a findings array") end'
+          total_blocks=0; rejected=0; valid=()
+          for f in "$blocks"/*; do
+            total_blocks=$((total_blocks + 1))
+            # -s: a block holding no value (empty) or two is not one findings array.
+            if one=$(jq -sce "if length == 1 then .[0] else error(\"not one value\") end | $filter" "$f" 2> /dev/null); then
+              valid+=("$one")
+            else
+              rejected=$((rejected + 1))
+            fi
+          done
+          rm -rf "$blocks"
+          if [ "${#valid[@]}" = 0 ]; then
             echo "::error::The reply is not the findings JSON the prompt asks for; nothing was filed. The reply:"
             # The reply can hold a line starting with :: which would otherwise run as a workflow command.
             token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
@@ -443,6 +465,11 @@ jobs:
             echo
             echo "::$token::"
             exit 1
+          fi
+          findings=$(printf '%s\n' "${valid[@]}" | jq -sc add)
+          if [ "$rejected" != 0 ]; then
+            echo "::warning::$rejected of $total_blocks json blocks in the reply are not findings JSON; their findings are not filed"
+            echo "devin-audit: $rejected of $total_blocks json blocks were not findings JSON and were skipped" >> "$GITHUB_STEP_SUMMARY"
           fi
           # A path written as /repo/x or ./x is stripped above, so it is checked as the file it names.
           # Only a file the checkout tracks can be linked to from an issue. A pathspec such as
@@ -460,8 +487,9 @@ jobs:
           echo "$summary"
           # The log line scrolls away; a dropped finding is a path the model got wrong.
           echo "devin-audit: $summary" >> "$GITHUB_STEP_SUMMARY"
-          if [ -e "$RUNNER_TEMP/devin-audit/home/out/timed-out" ]; then
-            echo "devin-audit: Devin was stopped before it finished; only the findings it wrote before then are filed" >> "$GITHUB_STEP_SUMMARY"
+          if [ -e "$RUNNER_TEMP/devin-audit/home/out/stopped" ]; then
+            echo "devin-audit: Devin did not finish the audit; only the findings it wrote before it stopped are filed" >> "$GITHUB_STEP_SUMMARY"
+            echo "stopped=true" >> "$GITHUB_OUTPUT"
           fi
       # The session database and logs are what tuning the prompt needs, and they are gone with
       # the runner otherwise. Artifacts of a public repository can be downloaded by anyone signed
@@ -552,6 +580,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MAX_ISSUES: ${{ inputs.max-issues }}
           MODEL: ${{ inputs.model }}
+          STOPPED: ${{ needs.review.outputs.stopped }}
           REPO: ${{ github.repository }}
           SERVER_URL: ${{ github.server_url }}
           SHA: ${{ github.sha }}
@@ -622,3 +651,9 @@ jobs:
           echo "$summary"
           echo "$summary" >> "$GITHUB_STEP_SUMMARY"
           [ "$failed" = 0 ] || exit 1
+          # Filed first, failed after: the findings are kept, and the run shows red so a review that
+          # read only part of the repository does not pass as a clean one.
+          if [ "$STOPPED" = true ]; then
+            echo "::error::Devin did not finish the audit; the files it did not reach were not reviewed (see the review job's warning)"
+            exit 1
+          fi

@@ -54,7 +54,7 @@ check "otel: the token alone is masked, and the log holds it only in that comman
 run_home $'  sk-ab \t cd_9-Z \r\n\n'
 check "prompt.md: starts with the review prompt" '[ "$(head -n 1 "$home/prompt.md")" = "You are reviewing the whole repository checked out at /repo. Read the code with your read and find_file_by_name tools; you cannot search file contents, run commands, edit files or fetch URLs, and you must not try." ]'
 check "prompt.md: with no instructions it ends with the prompt and whose repository it is" \
-  '[ "$(tail -n 3 "$home/prompt.md")" = "$(printf "%s\n" "Use json blocks for findings only. When you have read everything, end with a fenced json block holding the findings not yet written, or [] if there are none, and write nothing after it." "" "The repository belongs to some-owner. Its own reusable workflows and actions (uses: some-owner/...) are referenced by @main on purpose; do not report that they are not pinned to a commit.")" ]'
+  '[ "$(tail -n 3 "$home/prompt.md")" = "$(printf "%s\n" "Use json blocks for findings only. When you have read everything, write a last fenced json block holding the findings not yet written, or [] if there are none, then a line of its own saying END OF REVIEW, and nothing after it." "" "The repository belongs to some-owner. Its own reusable workflows and actions (uses: some-owner/...) are referenced by @main on purpose; do not report that they are not pinned to a commit.")" ]'
 check "prompt.md: with no instructions there is no instructions heading" '! grep -q "^## Instructions for this repository" "$home/prompt.md"'
 
 run_home 'sk-abcd' $'Be strict.\n'
@@ -62,7 +62,7 @@ printf '%s\n' '' '## Instructions for this repository' '' 'Be strict.' > "$work/
 check "prompt.md: non-empty instructions follow under a heading" \
   '[ "$rc" = 0 ] && [ "$(tail -n 4 "$home/prompt.md")" = "$(cat "$work/expected.tail")" ]'
 check "prompt.md: the review prompt is still first when instructions follow" \
-  '[ "$(head -n 1 "$home/prompt.md")" = "You are reviewing the whole repository checked out at /repo. Read the code with your read and find_file_by_name tools; you cannot search file contents, run commands, edit files or fetch URLs, and you must not try." ] && grep -qF "after every 5 files you read, stop and write a fenced json block" "$home/prompt.md"'
+  '[ "$(head -n 1 "$home/prompt.md")" = "You are reviewing the whole repository checked out at /repo. Read the code with your read and find_file_by_name tools; you cannot search file contents, run commands, edit files or fetch URLs, and you must not try." ] && grep -qF "after every 5 files you read, write a fenced json block" "$home/prompt.md"'
 
 run_home 'sk-abcd' $'Be strict.\n' $'\nAlready reported (do not report these again, even in other words):\n\n- open src/a.txt: Title A\n- closed Title B\n'
 printf '%s\n' '' '## Instructions for this repository' '' 'Be strict.' '' 'Already reported (do not report these again, even in other words):' '' '- open src/a.txt: Title A' '- closed Title B' > "$work/expected.tail"

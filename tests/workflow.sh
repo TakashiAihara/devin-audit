@@ -35,6 +35,13 @@ names=$(y '.jobs.review.steps[].name | select(. != null)' | tr '\n' ',')
 check "review job: the repository is exported before Devin runs and the issues are listed before the home is written" \
   '[ "$names" = "Check the inputs,Write the review instructions,List the reported issues,Write the Devin home,Export the repository,Run Devin,Count the files read,Read the findings,Collect the logs," ]'
 
+check "review job: outputs whether Devin stopped, from the findings step, and the issues step reads it" \
+  '[ "$(y ".jobs.review.outputs.stopped")" = "\${{ steps.findings.outputs.stopped }}" ] && [ "$(env_of issues "File the issues" STOPPED)" = "\${{ needs.review.outputs.stopped }}" ] && [ "$(y ".jobs.review.steps[] | select(.name == \"Read the findings\") | .id")" = findings ]'
+check "the workflow and its artifacts are named for devin-audit" \
+  '[ "$(y .name)" = audit ] && [ "$(y "[.jobs.review.steps[] | select(.uses != null and (.uses | test(\"upload-artifact\"))) | .with.name] | join(\",\")")" = "devin-audit-findings-\${{ steps.inputs.outputs.slug }},devin-audit-logs-\${{ steps.inputs.outputs.slug }}" ] && [ "$(y ".jobs.issues.steps[0].with.name")" = "devin-audit-findings-\${{ needs.review.outputs.slug }}" ]'
+sa="$root/.github/workflows/self-audit.yml"
+check "self-audit: calls audit.yml and has no schedule" \
+  '[ "$(yq ".jobs.review.uses" "$sa")" = ./.github/workflows/audit.yml ] && [ "$(yq ".on | has(\"schedule\")" "$sa")" = false ]'
 check "dependabot: updates GitHub Actions" '[ "$(yq ".updates[].\"package-ecosystem\"" "$root/.github/dependabot.yml")" = github-actions ]'
 check "test.yml: the actionlint archive is checked against a checksum written in the workflow" \
   'grep -qF "ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8" "$root/.github/workflows/test.yml" && ! grep -q "checksums.txt" "$root/.github/workflows/test.yml"'

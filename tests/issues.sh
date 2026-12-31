@@ -69,7 +69,7 @@ run_step() {
   : > "$work/summary.md"
   rc=0
   PATH="$work/bin:$PATH" RUNNER_TEMP="$work/rt" GH_TOKEN=t MAX_ISSUES="$max" MODEL=swe-2-1-max REPO=o/r SHA=abc123 SERVER_URL="$server" \
-    RUN_URL=https://github.com/o/r/actions/runs/9 GITHUB_STEP_SUMMARY="$work/summary.md" \
+    RUN_URL=https://github.com/o/r/actions/runs/9 GITHUB_STEP_SUMMARY="$work/summary.md" STOPPED="${stopped:-}" \
     bash -eo pipefail "$work/step.sh" > "$work/step.out" 2>&1 || rc=$?
   creates=$(cat "$FAKE/creates")
 }
@@ -285,5 +285,13 @@ check "60001 characters of @a: cut to 65536 with the footer intact" 'cut_ok'
 run_step "$(list "$(finding src/a.txt 3 high "Title A" "$(repeat '<!--' 15000)")")"
 check "60000 characters of <!--: cut to 65536 with the footer intact, no marker from the model" \
   'cut_ok && [ "$(grep -o "<!--" "$FAKE/body.1" | wc -l)" = 1 ]'
+
+stopped=true
+run_step "$(list "$A" "$B")"
+check "a review that stopped: its findings are filed first, then the step fails saying the audit did not finish" \
+  '[ "$rc" = 1 ] && [ "$creates" = 2 ] && grep -qx "::error::Devin did not finish the audit; the files it did not reach were not reviewed (see the review job'"'"'s warning)" "$work/step.out"'
+stopped=
+run_step "$(list "$A" "$B")"
+check "a review that finished: exits 0" '[ "$rc" = 0 ] && [ "$creates" = 2 ]'
 
 finish

@@ -171,19 +171,32 @@ for code in 124 137; do
 done
 
 block='I read 5 files.\n```json\n[{"a": 1}]\n```\nReading on.'
-for code in 124 137; do
-  run_step "$code|$msg|$block"
-  check "exit $code after a closed json block: not retried, exits 0 with a warning, the reply is kept" \
-    '[ "$rc" = 0 ] && [ "$devin_n" = 1 ] && ! grep -q "::error::" "$work/step.out" && grep -qx "::warning::Devin was stopped before it finished (exit $code); the findings it wrote before then are filed" "$work/step.out" && grep -qxF "[{\"a\": 1}]" "$home/out/reply.md"'
-  check "exit $code after a closed json block: the stopped marker is left for the findings step" '[ -e "$home/out/timed-out" ]'
+stopped_warning() { grep -qx "::warning::Devin did not finish the audit (exit $1); the findings it wrote before it stopped are filed" "$work/step.out"; }
+for code in 124 137 2; do
+  run_step "$code|boom|$block"
+  check "exit $code after a closed json block: exits 0 with a warning, no error, the reply is kept" \
+    '[ "$rc" = 0 ] && [ "$devin_n" = 1 ] && ! grep -q "::error::" "$work/step.out" && stopped_warning "$code" && grep -qxF "[{\"a\": 1}]" "$home/out/reply.md"'
+  check "exit $code after a closed json block: the stopped marker is left for the findings step" '[ -e "$home/out/stopped" ]'
   check "exit $code after a closed json block: the home is handed back" 'chowned'
 done
+run_step "1|$msg|$block"$'\n0||[]\n'
+check "the retried message after a closed json block: not retried, so the blocks are not overwritten, and kept as stopped" \
+  '[ "$rc" = 0 ] && [ "$devin_n" = 1 ] && stopped_warning 1 && [ -e "$home/out/stopped" ]'
+run_step "0||$block"
+check "exit 0 after a closed json block but no done line: kept as stopped" '[ "$rc" = 0 ] && stopped_warning 0 && [ -e "$home/out/stopped" ]'
+run_step '0||```JSON\n[]\n```\nEND OF REVIEW\n'
+check "exit 0 with an upper-case JSON block and the done line: finished, no warning, no marker" \
+  '[ "$rc" = 0 ] && ! grep -q "::warning::" "$work/step.out" && [ ! -e "$home/out/stopped" ]'
 run_step '124||I read 5 files.\n```json\n[{"a": 1}'
-check "exit 124 inside a json block that never closed: fails with 124 and leaves no stopped marker" \
-  '[ "$rc" = 124 ] && grep -qx "::error::Devin timed out after 40 minutes" "$work/step.out" && [ ! -e "$home/out/timed-out" ]'
-run_step '0||```json\n[]\n```'
-check "a finished run: no stopped marker" '[ "$rc" = 0 ] && [ ! -e "$home/out/timed-out" ]'
-run_step '2|boom|```json\n[]\n```'
-check "another failure after a closed block: still fails with its exit code" '[ "$rc" = 2 ] && [ ! -e "$home/out/timed-out" ]'
+check "exit 124 inside a json block that never closed: fails with 124 and leaves no marker" \
+  '[ "$rc" = 124 ] && grep -qx "::error::Devin timed out after 40 minutes" "$work/step.out" && [ ! -e "$home/out/stopped" ]'
+run_step '124||```text\n[{"a": 1}]\n```\n'
+check "exit 124 after a closed block of another language: fails with 124, it is not a findings block" \
+  '[ "$rc" = 124 ] && [ ! -e "$home/out/stopped" ]'
+run_step '124||```\n[{"a": 1}]\n```\n'
+check "exit 124 after a closed block with no language: fails with 124" '[ "$rc" = 124 ] && [ ! -e "$home/out/stopped" ]'
+mkdir -p "$home/out"; : > "$home/out/stopped"
+PATH="$work/bin:$PATH" RUNNER_TEMP="$work/rt" MODEL=m DEVIN_VERSION=3000.17.27 bash -eo pipefail "$work/step.sh" > /dev/null 2>&1 <<< SENTINEL || true
+check "a stopped marker left from before: removed by a run that finished" '[ ! -e "$home/out/stopped" ]'
 
 finish
