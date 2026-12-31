@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Runs the "Write the review instructions" step of review.yml inside a throwaway git repository.
+# Runs the "Write the review instructions" step of audit.yml inside a throwaway git repository.
 set -euo pipefail
 
 . "$(dirname "$0")/lib.sh"
 extract review "Write the review instructions"
 
 repo="$work/repo"
-out="$work/rt/devin-review/home/instructions.md"
+out="$work/rt/devin-audit/home/instructions.md"
 
-# run_step [the contents of .github/devin-review.yaml; absent when not given]
+# run_step [the contents of .github/devin-audit.yaml; absent when not given]
 run_step() {
   rm -rf "$repo" "$work/rt"
   mkdir -p "$repo/src" "$repo/docs" "$work/rt"
@@ -17,7 +17,7 @@ run_step() {
   git -C "$repo" add src/a.ts docs/x.md
   # Tracked files only count: this one is on disk but not in the index.
   : > "$repo/docs/untracked.py"
-  if [ $# -gt 0 ]; then mkdir -p "$repo/.github"; printf '%s\n' "$1" > "$repo/.github/devin-review.yaml"; fi
+  if [ $# -gt 0 ]; then mkdir -p "$repo/.github"; printf '%s\n' "$1" > "$repo/.github/devin-audit.yaml"; fi
   rc=0
   (cd "$repo" && RUNNER_TEMP="$work/rt" bash -eo pipefail "$work/step.sh") > "$work/step.out" 2>&1 || rc=$?
 }

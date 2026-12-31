@@ -5,13 +5,13 @@ set -euo pipefail
 
 . "$(dirname "$0")/lib.sh"
 
-wf="$root/.github/workflows/review.yml"
+wf="$root/.github/workflows/audit.yml"
 y() { yq "$1" "$wf"; }
 
 check "review job: runs of one repository and model queue, up to 100, and none is cancelled" \
-  '[ "$(y ".jobs.review.concurrency.group")" = "devin-review-\${{ github.repository }}-\${{ inputs.model }}" ] && [ "$(y ".jobs.review.concurrency.cancel-in-progress")" = false ] && [ "$(y ".jobs.review.concurrency.queue")" = max ]'
+  '[ "$(y ".jobs.review.concurrency.group")" = "devin-audit-\${{ github.repository }}-\${{ inputs.model }}" ] && [ "$(y ".jobs.review.concurrency.cancel-in-progress")" = false ] && [ "$(y ".jobs.review.concurrency.queue")" = max ]'
 check "issues job: all runs of one repository queue in one group, up to 100, and none is cancelled" \
-  '[ "$(y ".jobs.issues.concurrency.group")" = "devin-review-issues-\${{ github.repository }}" ] && [ "$(y ".jobs.issues.concurrency.cancel-in-progress")" = false ] && [ "$(y ".jobs.issues.concurrency.queue")" = max ]'
+  '[ "$(y ".jobs.issues.concurrency.group")" = "devin-audit-issues-\${{ github.repository }}" ] && [ "$(y ".jobs.issues.concurrency.cancel-in-progress")" = false ] && [ "$(y ".jobs.issues.concurrency.queue")" = max ]'
 check "review job: contents read and issues read, nothing else" '[ "$(y ".jobs.review.permissions | to_entries | map(.key + \"=\" + .value) | join(\",\")")" = "contents=read,issues=read" ]'
 check "issues job: contents read and issues write, nothing else" '[ "$(y ".jobs.issues.permissions | to_entries | map(.key + \"=\" + .value) | join(\",\")")" = "contents=read,issues=write" ]'
 

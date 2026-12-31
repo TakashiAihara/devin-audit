@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Runs the "Collect the logs" step of review.yml on a Devin home built here and checks what ends
+# Runs the "Collect the logs" step of audit.yml on a Devin home built here and checks what ends
 # up in the bundle that would be uploaded.
 set -euo pipefail
 
 . "$(dirname "$0")/lib.sh"
 extract review "Collect the logs"
 
-home="$work/rt/devin-review/home"
-bundle="$work/rt/devin-review/logs"
+home="$work/rt/devin-audit/home"
+bundle="$work/rt/devin-audit/logs"
 cli="$home/.local/share/devin/cli"
 key=sk-DISTINCT_9f3a-key
 
@@ -87,7 +87,7 @@ run_step
 go $' \t\n'
 check "a secret of only whitespace: nothing to look for, exits 0" '[ "$rc" = 0 ] && [ -d "$bundle" ]'
 
-findings="$work/rt/devin-review/findings.json"
+findings="$work/rt/devin-audit/findings.json"
 
 run_step
 printf '[{"path":"a","body":"clean"}]\n' > "$findings"
@@ -104,10 +104,10 @@ go "$key"
 check "key in findings.json: fails, deletes the findings and the bundle, and names no key" \
   '[ "$rc" = 1 ] && [ ! -e "$findings" ] && [ ! -e "$bundle" ] && grep -q "^::error::" "$work/step.out" && ! grep -q "9f3a" "$work/step.out"'
 
-wf="$root/.github/workflows/review.yml"
+wf="$root/.github/workflows/audit.yml"
 step_index() { yq ".jobs.review.steps | to_entries | .[] | select($1) | .key" "$wf"; }
 collect_i=$(step_index '.value.name == "Collect the logs"')
-upload_i=$(step_index '.value.with.name == "devin-review-findings-${{ steps.inputs.outputs.slug }}"')
+upload_i=$(step_index '.value.with.name == "devin-audit-findings-${{ steps.inputs.outputs.slug }}"')
 check "the findings upload comes after the collect step" '[ -n "$collect_i" ] && [ -n "$upload_i" ] && [ "$collect_i" -lt "$upload_i" ]'
 check "the findings upload runs only when the collect step succeeded" \
   '[ "$(yq ".jobs.review.steps[$upload_i].if" "$wf")" = "steps.collect.outcome == '"'"'success'"'"'" ]'

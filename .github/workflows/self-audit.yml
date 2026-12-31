@@ -1,0 +1,26 @@
+name: self-audit
+
+# Runs the reusable workflow on this repository by hand. The review job skips a run started on
+# another branch, so a change to it can be tried here only after it is merged. There is no
+# schedule yet: a weekly run is added once the repositories to audit are chosen.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Devin model name
+        type: string
+        default: swe-2-flash-max
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/audit.yml
+    with:
+      model: ${{ inputs.model }}
+    secrets:
+      DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}

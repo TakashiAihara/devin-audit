@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the "List the reported issues" step of review.yml against a fake gh and checks the section
+# Runs the "List the reported issues" step of audit.yml against a fake gh and checks the section
 # it leaves for the prompt.
 set -euo pipefail
 
@@ -21,7 +21,7 @@ jq -r "$filter" "$FAKE/issues.json"
 EOF
 chmod +x "$work/bin/gh"
 
-out="$work/rt/devin-review/home/reported.md"
+out="$work/rt/devin-audit/home/reported.md"
 tab=$'\t'
 head='Already reported (do not report these again, even in other words):'
 

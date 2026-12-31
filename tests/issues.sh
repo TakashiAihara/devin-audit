@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the "File the issues" step of review.yml against a fake gh and checks what it would file.
+# Runs the "File the issues" step of audit.yml against a fake gh and checks what it would file.
 set -euo pipefail
 
 . "$(dirname "$0")/lib.sh"
@@ -102,7 +102,7 @@ check "a new finding: the issue is created with its title and the label" \
 check "a new finding: existing issues are listed through every page, open and closed, by label" \
   'grep -qF "api${tab}--paginate${tab}repos/o/r/issues?state=all&labels=devin-review&per_page=100${tab}--jq${tab}" "$FAKE/calls"'
 check "a new finding: the summary says what happened" \
-  'grep -qx "devin-review: 1 findings, 1 filed, 0 skipped as already filed, 0 left over because of the limit of 10, 0 failed" "$work/summary.md" && grep -qx "devin-review: 1 findings, 1 filed, 0 skipped as already filed, 0 left over because of the limit of 10, 0 failed" "$work/step.out"'
+  'grep -qx "devin-audit: 1 findings, 1 filed, 0 skipped as already filed, 0 left over because of the limit of 10, 0 failed" "$work/summary.md" && grep -qx "devin-audit: 1 findings, 1 filed, 0 skipped as already filed, 0 left over because of the limit of 10, 0 failed" "$work/step.out"'
 
 run_step "$(list "$(finding "docs/my file.md" 4 low "Title E" "Body E")")"
 check "a path with a space: the link is percent-encoded" \
@@ -121,7 +121,7 @@ labels=devin-review
 labels=$'bug\ndevin-review-old'
 run_step "$(list "$A")"
 check "only a similar label exists: the label is created, with a description" \
-  '[ "$rc" = 0 ] && grep -qF "label${tab}create${tab}devin-review${tab}-R${tab}o/r${tab}--description${tab}Findings from the devin-review workflow${tab}" "$FAKE/calls"'
+  '[ "$rc" = 0 ] && grep -qF "label${tab}create${tab}devin-review${tab}-R${tab}o/r${tab}--description${tab}Findings from the devin-audit workflow${tab}" "$FAKE/calls"'
 
 labels=
 run_step "$(list "$A")"
@@ -160,7 +160,7 @@ run_step "$(list "$A" "$B" "$C")"
 check "fingerprints in an open and a closed issue: both findings are skipped, the third is filed" \
   '[ "$rc" = 0 ] && [ "$creates" = 1 ] && [ "$(title_n 1)" = "Title C" ]'
 check "fingerprints in an open and a closed issue: the summary counts the skips" \
-  'grep -qx "devin-review: 3 findings, 1 filed, 2 skipped as already filed, 0 left over because of the limit of 10, 0 failed" "$work/summary.md"'
+  'grep -qx "devin-audit: 3 findings, 1 filed, 2 skipped as already filed, 0 left over because of the limit of 10, 0 failed" "$work/summary.md"'
 issues='[]'
 
 # A body that carries another finding's marker must neither hide that finding nor be read back as it.
@@ -200,7 +200,7 @@ run_step "$(list "$B" "$A" "$C" "$D")"
 check "MAX_ISSUES=2 over four findings: two issues, the two high ones, in input order" \
   '[ "$rc" = 0 ] && [ "$creates" = 2 ] && [ "$(title_n 1)" = "Title A" ] && [ "$(title_n 2)" = "Title D" ]'
 check "MAX_ISSUES=2 over four findings: the summary counts what was left over" \
-  'grep -qx "devin-review: 4 findings, 2 filed, 0 skipped as already filed, 2 left over because of the limit of 2, 0 failed" "$work/summary.md"'
+  'grep -qx "devin-audit: 4 findings, 2 filed, 0 skipped as already filed, 2 left over because of the limit of 2, 0 failed" "$work/summary.md"'
 max=3
 run_step "$(list "$B" "$A" "$C" "$D")"
 check "MAX_ISSUES=3: high, high, then medium before low" \
@@ -228,7 +228,7 @@ create_rc=$'1\n'
 run_step "$(list "$A" "$B" "$C")"
 check "the first create fails: the other two are still attempted" '[ "$creates" = 3 ]'
 check "the first create fails: the step exits non-zero with an error annotation" '[ "$rc" = 1 ] && grep -q "^::error::.*$fp_a" "$work/step.out"'
-check "the first create fails: the summary counts it" 'grep -qx "devin-review: 3 findings, 2 filed, 0 skipped as already filed, 0 left over because of the limit of 10, 1 failed" "$work/summary.md"'
+check "the first create fails: the summary counts it" 'grep -qx "devin-audit: 3 findings, 2 filed, 0 skipped as already filed, 0 left over because of the limit of 10, 1 failed" "$work/summary.md"'
 create_rc=
 
 run_step '[]'

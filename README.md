@@ -1,29 +1,31 @@
-# devin-review
+# devin-audit
 
 A reusable GitHub Actions workflow that has the Devin CLI read a whole repository and files each new finding as a GitHub issue, written in Japanese.
+
+It started as the whole-repository review of [devin-review](https://github.com/TakashiAihara/devin-review), which now reviews pull requests only. The issue label and the fingerprint marker keep the name `devin-review`, so the issues that workflow filed are still recognised and not filed again.
 
 - It reviews the repository as it is at the latest commit of the default branch, not a pull request. A caller runs it on a schedule or by hand.
 - The caller names the model; there is no default.
 - Devin runs in a container that holds a read-only copy of the repository and a home directory of the run's own. Its permission rules deny the tools listed under Security, including content search, and reading its own home directory.
 - Files under `.devin/` are not given to the reviewer: Devin would honour that directory's configuration, which can add hooks and MCP servers that run with access to the Devin key. The copy of the repository is the tracked files without `.devin/`.
 - Each finding has a path, a line, a severity (`high`, `medium` or `low`), a title and a body. A finding on a path that is not a tracked file is dropped.
-- Each finding becomes one issue with the label `devin-review`. The issue body ends with a marker holding a fingerprint of the path and the title; a finding whose fingerprint is already in an open or a closed issue with that label is not filed again.
+- Each finding becomes one issue with the label `devin-review` (the name it had before the split, see above). The issue body ends with a marker holding a fingerprint of the path and the title; a finding whose fingerprint is already in an open or a closed issue with that label is not filed again.
 - A run files at most `max-issues` issues, the `high` ones first. Findings over the limit are not kept anywhere: the next run reviews again and may report them again.
 - The workflow never closes an issue. A closed issue keeps its fingerprint, so the same path and title are not filed again; to have a finding reported anew, remove the `devin-review` label from the issue (the next run's prompt also lists every labelled issue as already reported, so removing only the marker is not enough).
 - The run's summary says how many findings there were, how many were filed, skipped as already filed, and left over because of the limit.
 - The summary also says how many of the tracked files Devin read, from its session database (the last attempt's session); if it read none, the run fails and files nothing. The count depends on how the default `devin-version` records a read, so check it after changing that input.
 - An `@name` in a finding's body gets a zero-width space after the `@`, so that it does not notify that person. That includes `@name` in code, so a copied `@types/node` carries the invisible character. An `@` after a letter or a digit (`name@version`) is left as it is.
 - A body that would exceed GitHub's 65536 characters has the model's text cut and ends with `(以下省略)`; the lines the workflow adds are kept.
-- Devin's session database and logs are kept for 14 days as the run's artifact `devin-review-logs-<model>` (the model with every character outside letters, digits, `.`, `_` and `-` turned into `-`). If the bundle contains the Devin key or the token of `OTEL_AUTHORIZATION`, or cannot be checked, it is deleted and the job fails.
-- The findings themselves are kept for 7 days as `devin-review-findings-<model>`, for the job that files the issues. They are checked like the logs, and not uploaded if they hold either.
+- Devin's session database and logs are kept for 14 days as the run's artifact `devin-audit-logs-<model>` (the model with every character outside letters, digits, `.`, `_` and `-` turned into `-`). If the bundle contains the Devin key or the token of `OTEL_AUTHORIZATION`, or cannot be checked, it is deleted and the job fails.
+- The findings themselves are kept for 7 days as `devin-audit-findings-<model>`, for the job that files the issues. They are checked like the logs, and not uploaded if they hold either.
 
 ## Use
 
 1. Create a Devin personal access token and add it as the repository secret `DEVIN_API_KEY`. It carries your full permissions: create it with an expiry (see Security).
-2. Add a workflow, for example `.github/workflows/devin-review.yml`:
+2. Add a workflow, for example `.github/workflows/devin-audit.yml`:
 
 ```yaml
-name: devin-review
+name: devin-audit
 
 on:
   schedule:
@@ -38,7 +40,7 @@ jobs:
     permissions:
       contents: read
       issues: write
-    uses: TakashiAihara/devin-review/.github/workflows/review.yml@main
+    uses: TakashiAihara/devin-audit/.github/workflows/audit.yml@main
     with:
       model: swe-2-flash-max
     secrets:
@@ -50,6 +52,8 @@ The review job lists the issues already filed (`issues: read`) and the job that 
 `@main` follows this repository, so a prompt change here reaches every caller at once. Pin a commit instead if you want to review each change before it runs.
 
 `model` is required and has no default. The workflow runs only on the default branch of the calling repository; a run started on another branch is skipped.
+
+This repository audits itself with `.github/workflows/self-audit.yml`, which runs only by hand for now.
 
 | input | default | meaning |
 | --- | --- | --- |
@@ -79,14 +83,14 @@ Devin can send its OpenTelemetry log events to an OTLP/HTTP endpoint of yours, f
 - Devin adds attributes of its own to every event, among them `user.id` (the owner of the key), its version, the OS and the time zone. The workflow adds `place=actions` and `repo=<owner>/<name>`.
 - What is not sent: the text of prompts and replies, and tool arguments and results (an error message that quotes one is the exception; no error was seen in the check below). The workflow turns that logging off; Devin has it on by default. Checked with devin 3000.17.27 by receiving the requests of a run that read a marked file: with the logging off no mark was in them, with Devin's defaults the marks of the prompt, the file, its name and the reply were. Check it again before you change `devin-version`.
 - The URL is printed in the run log, which anyone can read in a public repository, so it must not hold a credential. It must start with `https://`, and a user name, a query or a fragment in it is refused, but only after the log has shown it: revoke a credential refused that way. A token in the path is not detected.
-- The requests carry `User-Agent: devin-review`; Devin itself sends none, which a bot filter in front of the receiver may refuse.
+- The requests carry `User-Agent: devin-audit`; Devin itself sends none, which a bot filter in front of the receiver may refuse.
 - Only an `Authorization` header can be sent for authentication, with a scheme and a token of `A-Z a-z 0-9 . _ ~ + / = : -`.
 - With the endpoint set and the secret missing or malformed, the run fails at its first step. With only the secret set it warns and sends nothing.
 - A receiver that refuses the requests, cannot be reached or never answers does not fail the review, and Devin 3000.17.27 writes nothing about it to the run log. Watch for missing events on the receiving side.
 
 ## Review instructions
 
-To give the reviewer guidance, add `.github/devin-review.yaml`:
+To give the reviewer guidance, add `.github/devin-audit.yaml`:
 
 ```yaml
 reviews:
@@ -131,5 +135,6 @@ Runs of one repository and one model run one at a time. Up to 100 more wait for 
 ## Limits
 
 - Free models appear to share one account-wide rate limit with your own Devin sessions (observed once): a review run can use up the limit your interactive sessions draw on, and the other way round.
-- `swe-2-1-max` sometimes ends its turn with an empty reply. The run retries it, up to 3 attempts in total; any other failure fails the run at once, and so does a timeout. Each attempt is limited to 40 minutes. The stderr of every attempt is kept in `out/stderr.log` of the logs artifact, each under a line `--- attempt <n> exit <code>`. A run that ends without a reply fails with `Devin ended without a reply after <n> attempts`, and one that timed out says so. A non-empty reply with exit 0 is used whatever stderr says.
+- `swe-2-1-max` sometimes ends its turn with an empty reply. The run retries it, up to 3 attempts in total; any other failure fails the run at once. Each attempt is limited to 40 minutes. The stderr of every attempt is kept in `out/stderr.log` of the logs artifact, each under a line `--- attempt <n> exit <code>`. A run that ends without a reply fails with `Devin ended without a reply after <n> attempts`. A non-empty reply with exit 0 is used whatever stderr says.
+- The prompt has Devin write its findings in a json block after every 5 files it reads, instead of once at the end. An attempt stopped at the 40-minute limit (or killed) is not retried: the findings in the blocks it closed are filed, the run passes with a warning, and its summary says that Devin was stopped before it finished. The files it did not reach are reviewed by no one in that run. An attempt stopped before it closed any block fails, saying it timed out. Checked with devin 3000.18.13 and `swe-2-flash-max`: stopped after 4 minutes, the reply held one closed block of 2 findings for the 5 files read. Whether a model writes the blocks as asked depends on the model; one that writes them only at the end loses everything at the limit, as before.
 - One review can take 20-40 minutes.
