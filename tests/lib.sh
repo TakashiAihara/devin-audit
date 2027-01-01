@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by the tests: extracts a step of review.yml by name and counts checks.
+# Sourced by the tests: extracts a step of audit.yml by name and counts checks.
 # Variables the parent session exports (a runner sets all of these) are inherited by the steps
 # run here unless unset, so they are unset below and each test passes what its step reads.
 
@@ -14,9 +14,9 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 # extract <job> <step name>: writes the step's script to $work/step.sh. The step has to name
 # shell: bash, which runs it with pipefail as the tests do.
 extract() {
-  local wf="$root/.github/workflows/review.yml"
+  local wf="$root/.github/workflows/audit.yml"
   yq ".jobs.$1.steps[] | select(.name == \"$2\") | .run" "$wf" > "$work/step.sh"
-  [ "$(cat "$work/step.sh")" != null ] && [ -s "$work/step.sh" ] || { echo "no '$2' step in review.yml"; exit 1; }
+  [ "$(cat "$work/step.sh")" != null ] && [ -s "$work/step.sh" ] || { echo "no '$2' step in audit.yml"; exit 1; }
   [ "$(yq ".jobs.$1.steps[] | select(.name == \"$2\") | .shell" "$wf")" = bash ] || { echo "the '$2' step must name shell: bash"; exit 1; }
   if grep -qF '${{' "$work/step.sh"; then echo "the '$2' step interpolates an expression into its script; pass it through env"; exit 1; fi
 }

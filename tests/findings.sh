@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the "Read the findings" step of review.yml on replies of every shape, inside a throwaway
+# Runs the "Read the findings" step of audit.yml on replies of every shape, inside a throwaway
 # git repository.
 set -euo pipefail
 
@@ -7,8 +7,8 @@ set -euo pipefail
 extract review "Read the findings"
 
 repo="$work/repo"
-reply="$work/rt/devin-review/home/out/reply.md"
-result="$work/rt/devin-review/findings.json"
+reply="$work/rt/devin-audit/home/out/reply.md"
+result="$work/rt/devin-audit/findings.json"
 
 rm -rf "$repo"; mkdir -p "$repo/src"
 git -C "$repo" init -q
@@ -24,7 +24,8 @@ run_step() {
   printf '%s' "$1" > "$reply"
   rc=0
   : > "$work/summary.md"
-  (cd "$repo" && RUNNER_TEMP="$work/rt" GITHUB_STEP_SUMMARY="$work/summary.md" bash -eo pipefail "$work/step.sh") > "$work/step.out" 2>&1 || rc=$?
+  : > "$work/output"
+  (cd "$repo" && RUNNER_TEMP="$work/rt" GITHUB_STEP_SUMMARY="$work/summary.md" GITHUB_OUTPUT="$work/output" bash -eo pipefail "$work/step.sh") > "$work/step.out" 2>&1 || rc=$?
 }
 # json_is <expected compact JSON>: findings.json holds exactly this.
 json_is() { [ "$(jq -c . "$result")" = "$1" ]; }
@@ -50,11 +51,76 @@ check "prose then a json block: the log counts them" 'grep -qx "2 findings read,
 run_step "\`\`\`json
 [$b1]
 \`\`\`
-Correction:
+Read 5 more files.
+\`\`\`json
+[]
+\`\`\`
 \`\`\`json
 [$a1]
 \`\`\`"
-check "two json blocks: the last one is taken" '[ "$rc" = 0 ] && json_is "[{\"path\":\"src/a.txt\",\"line\":3,\"severity\":\"high\",\"title\":\"Title A\",\"body\":\"Body A\"}]"'
+check "json blocks written while reading: every block counts, in order, an empty one adds nothing" \
+  '[ "$rc" = 0 ] && json_is "[{\"path\":\"src/b.txt\",\"line\":1,\"severity\":\"low\",\"title\":\"Title B\",\"body\":\"Body B\"},{\"path\":\"src/a.txt\",\"line\":3,\"severity\":\"high\",\"title\":\"Title A\",\"body\":\"Body A\"}]"'
+
+# A run stopped at its time limit can end inside a block.
+run_step "\`\`\`json
+[$a1]
+\`\`\`
+\`\`\`json
+[$b1, {\"path\": \"src/b.txt\""
+check "a block left open by a stopped run: the closed blocks are kept, the open one is not" \
+  '[ "$rc" = 0 ] && json_is "[{\"path\":\"src/a.txt\",\"line\":3,\"severity\":\"high\",\"title\":\"Title A\",\"body\":\"Body A\"}]"'
+
+for bad in '{"path": "src/b.txt"}' 'null' '[{"path": "src/b.txt", "line": "1"}]' '' "[$b1] [$b1]"; do
+  run_step "\`\`\`json
+[$a1]
+\`\`\`
+\`\`\`json
+$bad
+\`\`\`"
+  check "a closed block that is not one findings array ($bad) beside a good one: the good one is kept, the bad one counted" \
+    '[ "$rc" = 0 ] && json_is "[$(jq -c . <<< "$a1")]" && grep -qx "::warning::1 of 2 json blocks in the reply are not findings JSON; their findings are not filed" "$work/step.out" && grep -qx "devin-audit: 1 of 2 json blocks were not findings JSON and were skipped" "$work/summary.md"'
+done
+run_step "\`\`\`json
+[$a1]
+\`\`\`"
+check "every block good: no warning about skipped blocks" '[ "$rc" = 0 ] && ! grep -q "::warning::" "$work/step.out" && ! grep -q "skipped" "$work/summary.md"'
+rejects "every closed block bad" "REPLYMARK
+\`\`\`json
+{\"path\": \"src/b.txt\"}
+\`\`\`"
+rejects "only a block of another language, holding an array" "REPLYMARK
+\`\`\`text
+[$a1]
+\`\`\`"
+run_step "\`\`\`bash
+echo hi
+\`\`\`
+\`\`\`json
+[$a1]
+\`\`\`
+\`\`\`text
+[$b1]
+\`\`\`"
+check "blocks of other languages beside a json block: only the json block is read" '[ "$rc" = 0 ] && json_is "[$(jq -c . <<< "$a1")]"'
+run_step "[$a1]
+END OF REVIEW"
+check "no block, then the done line: the rest of the reply is read whole" '[ "$rc" = 0 ] && json_is "[$(jq -c . <<< "$a1")]"'
+stopped="devin-audit: Devin did not finish the audit; only the findings it wrote before it stopped are filed"
+run_step "[$a1]"
+check "a run that finished: the summary does not say it stopped, and no stopped output" '[ "$rc" = 0 ] && ! grep -qxF "$stopped" "$work/summary.md" && [ ! -s "$work/output" ]'
+partial="\`\`\`json
+[$a1]
+\`\`\`
+\`\`\`json
+[$b1, {\"path\": \"src/b.txt\""
+rm -rf "$work/rt"; mkdir -p "$(dirname "$reply")"; printf '%s' "$partial" > "$reply"; : > "$(dirname "$reply")/stopped"
+rc=0; : > "$work/summary.md"; : > "$work/output"
+(cd "$repo" && RUNNER_TEMP="$work/rt" GITHUB_STEP_SUMMARY="$work/summary.md" GITHUB_OUTPUT="$work/output" bash -eo pipefail "$work/step.sh") > "$work/step.out" 2>&1 || rc=$?
+check "a run that stopped: the closed block is kept, the summary says it stopped, and the step outputs stopped=true" \
+  '[ "$rc" = 0 ] && json_is "[$(jq -c . <<< "$a1")]" && grep -qxF "$stopped" "$work/summary.md" && [ "$(cat "$work/output")" = "stopped=true" ]'
+
+run_step ""
+check "an empty reply: fails with an error annotation and writes no findings, not zero findings" '[ "$rc" = 1 ] && grep -q "^::error::" "$work/step.out" && [ ! -e "$result" ]'
 
 run_step "\`\`\`JSON
 [$a1]
@@ -174,7 +240,7 @@ run_step "\`\`\`json
 check "paths that are not a tracked file (untracked, a directory, a glob, missing, empty): dropped, the tracked one kept" \
   '[ "$rc" = 0 ] && json_is "[{\"path\":\"src/a.txt\",\"line\":3,\"severity\":\"high\",\"title\":\"Title A\",\"body\":\"Body A\"}]"'
 check "paths that are not a tracked file: the log counts the drops" 'grep -qx "6 findings read, 5 dropped, 1 kept" "$work/step.out"'
-check "paths that are not a tracked file: the step summary counts the drops" 'grep -qx "devin-review: 6 findings read, 5 dropped, 1 kept" "$work/summary.md"'
+check "paths that are not a tracked file: the step summary counts the drops" 'grep -qx "devin-audit: 6 findings read, 5 dropped, 1 kept" "$work/summary.md"'
 
 run_step "\`\`\`json
 [{\"path\": \"/repo/src/a.txt\", \"line\": 3, \"severity\": \"high\", \"title\": \"Title A\", \"body\": \"Body A\"}, {\"path\": \"./src/b.txt\", \"line\": 1, \"severity\": \"low\", \"title\": \"Title B\", \"body\": \"Body B\"}, {\"path\": \"/repo/src/new.txt\", \"line\": 1, \"severity\": \"low\", \"title\": \"Title N\", \"body\": \"Body N\"}]
@@ -195,7 +261,7 @@ check "every finding dropped: exits 0 with an empty list" '[ "$rc" = 0 ] && json
 # "Count the files read", on session databases shaped like Devin's.
 extract review "Count the files read"
 repo="$work/counted"
-db="$work/rt/devin-review/home/.local/share/devin/cli/sessions.db"
+db="$work/rt/devin-audit/home/.local/share/devin/cli/sessions.db"
 mkdir -p "$repo"
 git -C "$repo" init -q
 for f in a b c d e; do : > "$repo/$f.txt"; done
@@ -234,7 +300,7 @@ count() {
 }
 # counted <n>: the step passed and both the log and the summary say Devin read n of the 5 files.
 counted() {
-  local line="devin-review: Devin read $1 of 5 tracked files"
+  local line="devin-audit: Devin read $1 of 5 tracked files"
   [ "$rc" = 0 ] && [ "$(cat "$work/step.out")" = "$line" ] && [ "$(cat "$work/summary.md")" = "$line" ]
 }
 # refused <error message>: the step failed with this one error.
@@ -279,7 +345,7 @@ check "files read only in an earlier attempt: fails, saying no file was read" 'r
 new_db "$(read_of denied /repo/c.txt)" "$(result denied "Read access to '/repo/c.txt' was denied")"
 count
 check "only a denied read: fails, saying no file was read" 'refused "$nothing"'
-check "only a denied read: the summary says 0 of 5" '[ "$(cat "$work/summary.md")" = "devin-review: Devin read 0 of 5 tracked files" ]'
+check "only a denied read: the summary says 0 of 5" '[ "$(cat "$work/summary.md")" = "devin-audit: Devin read 0 of 5 tracked files" ]'
 check "only a denied read: no path from the database is printed" '! grep -q "c\.txt" "$work/step.out"'
 new_db
 count

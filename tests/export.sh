@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Runs the "Export the repository" step of review.yml inside a throwaway git repository.
+# Runs the "Export the repository" step of audit.yml inside a throwaway git repository.
 set -euo pipefail
 
 . "$(dirname "$0")/lib.sh"
 extract review "Export the repository"
 
 repo="$work/repo"
-export_dir="$work/rt/devin-review/repo"
+export_dir="$work/rt/devin-audit/repo"
 
 # run_step: a repository whose commit holds src/a.txt, docs/.devin-notes and a .devin/ directory
 # (or a symlink named .devin when $1 is link).

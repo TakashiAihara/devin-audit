@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Runs the "Write the Devin home" step of review.yml and checks what it leaves in the home.
+# Runs the "Write the Devin home" step of audit.yml and checks what it leaves in the home.
 set -euo pipefail
 
 . "$(dirname "$0")/lib.sh"
 extract review "Write the Devin home"
 
-home="$work/rt/devin-review/home"
+home="$work/rt/devin-audit/home"
 
 # run_home <key> [instructions.md content] [reported.md content] [otel-logs-endpoint] [OTEL_AUTHORIZATION]
 run_home() {
@@ -44,7 +44,7 @@ check "config.json: it has no other top-level key" 'jq -e "keys == [\"auto_updat
 cp "$cfg" "$work/without-otel.json"
 run_home 'sk-abcd' '' '' https://otel.example.com/v1/logs $'Bearer otel-TOKEN9\r\n'
 check "otel: config.json gains exactly this block, both disable flags on" \
-  '[ "$rc" = 0 ] && jq -e ".otel == {logs_endpoint: \"https://otel.example.com/v1/logs\", headers: {Authorization: \"Bearer otel-TOKEN9\", \"User-Agent\": \"devin-review\"}, log_export_interval_ms: 1000, disable_user_prompt_logging: true, disable_tool_logging: true, resource_attributes: {place: \"actions\", repo: \"some-owner/some-repo\"}}" "$cfg" > /dev/null'
+  '[ "$rc" = 0 ] && jq -e ".otel == {logs_endpoint: \"https://otel.example.com/v1/logs\", headers: {Authorization: \"Bearer otel-TOKEN9\", \"User-Agent\": \"devin-audit\"}, log_export_interval_ms: 1000, disable_user_prompt_logging: true, disable_tool_logging: true, resource_attributes: {place: \"actions\", repo: \"some-owner/some-repo\"}}" "$cfg" > /dev/null'
 check "otel: the rest of config.json is unchanged" '[ "$(jq -S "del(.otel)" "$cfg")" = "$(jq -S . "$work/without-otel.json")" ]'
 check "otel: config.json is mode 600 and nothing else in the home holds the token" \
   '[ -n "$(find "$cfg" -perm 600)" ] && [ "$(grep -rlF "otel-TOKEN9" "$home")" = "$cfg" ]'
@@ -54,7 +54,7 @@ check "otel: the token alone is masked, and the log holds it only in that comman
 run_home $'  sk-ab \t cd_9-Z \r\n\n'
 check "prompt.md: starts with the review prompt" '[ "$(head -n 1 "$home/prompt.md")" = "You are reviewing the whole repository checked out at /repo. Read the code with your read and find_file_by_name tools; you cannot search file contents, run commands, edit files or fetch URLs, and you must not try." ]'
 check "prompt.md: with no instructions it ends with the prompt and whose repository it is" \
-  '[ "$(tail -n 3 "$home/prompt.md")" = "$(printf "%s\n" "Reply with [] when you find nothing." "" "The repository belongs to some-owner. Its own reusable workflows and actions (uses: some-owner/...) are referenced by @main on purpose; do not report that they are not pinned to a commit.")" ]'
+  '[ "$(tail -n 3 "$home/prompt.md")" = "$(printf "%s\n" "Use json blocks for findings only. When you have read everything, write a last fenced json block holding the findings not yet written, or [] if there are none, then a line of its own saying END OF REVIEW, and nothing after it." "" "The repository belongs to some-owner. Its own reusable workflows and actions (uses: some-owner/...) are referenced by @main on purpose; do not report that they are not pinned to a commit.")" ]'
 check "prompt.md: with no instructions there is no instructions heading" '! grep -q "^## Instructions for this repository" "$home/prompt.md"'
 
 run_home 'sk-abcd' $'Be strict.\n'
@@ -62,7 +62,7 @@ printf '%s\n' '' '## Instructions for this repository' '' 'Be strict.' > "$work/
 check "prompt.md: non-empty instructions follow under a heading" \
   '[ "$rc" = 0 ] && [ "$(tail -n 4 "$home/prompt.md")" = "$(cat "$work/expected.tail")" ]'
 check "prompt.md: the review prompt is still first when instructions follow" \
-  '[ "$(head -n 1 "$home/prompt.md")" = "You are reviewing the whole repository checked out at /repo. Read the code with your read and find_file_by_name tools; you cannot search file contents, run commands, edit files or fetch URLs, and you must not try." ] && grep -qx "Reply with \[\] when you find nothing." "$home/prompt.md"'
+  '[ "$(head -n 1 "$home/prompt.md")" = "You are reviewing the whole repository checked out at /repo. Read the code with your read and find_file_by_name tools; you cannot search file contents, run commands, edit files or fetch URLs, and you must not try." ] && grep -qF "after every 5 files you read, write a fenced json block" "$home/prompt.md"'
 
 run_home 'sk-abcd' $'Be strict.\n' $'\nAlready reported (do not report these again, even in other words):\n\n- open src/a.txt: Title A\n- closed Title B\n'
 printf '%s\n' '' '## Instructions for this repository' '' 'Be strict.' '' 'Already reported (do not report these again, even in other words):' '' '- open src/a.txt: Title A' '- closed Title B' > "$work/expected.tail"

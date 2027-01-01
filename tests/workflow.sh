@@ -5,13 +5,13 @@ set -euo pipefail
 
 . "$(dirname "$0")/lib.sh"
 
-wf="$root/.github/workflows/review.yml"
+wf="$root/.github/workflows/audit.yml"
 y() { yq "$1" "$wf"; }
 
 check "review job: runs of one repository and model queue, up to 100, and none is cancelled" \
-  '[ "$(y ".jobs.review.concurrency.group")" = "devin-review-\${{ github.repository }}-\${{ inputs.model }}" ] && [ "$(y ".jobs.review.concurrency.cancel-in-progress")" = false ] && [ "$(y ".jobs.review.concurrency.queue")" = max ]'
+  '[ "$(y ".jobs.review.concurrency.group")" = "devin-audit-\${{ github.repository }}-\${{ inputs.model }}" ] && [ "$(y ".jobs.review.concurrency.cancel-in-progress")" = false ] && [ "$(y ".jobs.review.concurrency.queue")" = max ]'
 check "issues job: all runs of one repository queue in one group, up to 100, and none is cancelled" \
-  '[ "$(y ".jobs.issues.concurrency.group")" = "devin-review-issues-\${{ github.repository }}" ] && [ "$(y ".jobs.issues.concurrency.cancel-in-progress")" = false ] && [ "$(y ".jobs.issues.concurrency.queue")" = max ]'
+  '[ "$(y ".jobs.issues.concurrency.group")" = "devin-audit-issues-\${{ github.repository }}" ] && [ "$(y ".jobs.issues.concurrency.cancel-in-progress")" = false ] && [ "$(y ".jobs.issues.concurrency.queue")" = max ]'
 check "review job: contents read and issues read, nothing else" '[ "$(y ".jobs.review.permissions | to_entries | map(.key + \"=\" + .value) | join(\",\")")" = "contents=read,issues=read" ]'
 check "issues job: contents read and issues write, nothing else" '[ "$(y ".jobs.issues.permissions | to_entries | map(.key + \"=\" + .value) | join(\",\")")" = "contents=read,issues=write" ]'
 
@@ -35,6 +35,13 @@ names=$(y '.jobs.review.steps[].name | select(. != null)' | tr '\n' ',')
 check "review job: the repository is exported before Devin runs and the issues are listed before the home is written" \
   '[ "$names" = "Check the inputs,Write the review instructions,List the reported issues,Write the Devin home,Export the repository,Run Devin,Count the files read,Read the findings,Collect the logs," ]'
 
+check "review job: outputs whether Devin stopped, from the findings step, and the issues step reads it" \
+  '[ "$(y ".jobs.review.outputs.stopped")" = "\${{ steps.findings.outputs.stopped }}" ] && [ "$(env_of issues "File the issues" STOPPED)" = "\${{ needs.review.outputs.stopped }}" ] && [ "$(y ".jobs.review.steps[] | select(.name == \"Read the findings\") | .id")" = findings ]'
+check "the workflow and its artifacts are named for devin-audit" \
+  '[ "$(y .name)" = audit ] && [ "$(y "[.jobs.review.steps[] | select(.uses != null and (.uses | test(\"upload-artifact\"))) | .with.name] | join(\",\")")" = "devin-audit-findings-\${{ steps.inputs.outputs.slug }},devin-audit-logs-\${{ steps.inputs.outputs.slug }}" ] && [ "$(y ".jobs.issues.steps[0].with.name")" = "devin-audit-findings-\${{ needs.review.outputs.slug }}" ]'
+sa="$root/.github/workflows/self-audit.yml"
+check "self-audit: calls audit.yml and has no schedule" \
+  '[ "$(yq ".jobs.review.uses" "$sa")" = ./.github/workflows/audit.yml ] && [ "$(yq ".on | has(\"schedule\")" "$sa")" = false ]'
 check "dependabot: updates GitHub Actions" '[ "$(yq ".updates[].\"package-ecosystem\"" "$root/.github/dependabot.yml")" = github-actions ]'
 check "test.yml: the actionlint archive is checked against a checksum written in the workflow" \
   'grep -qF "ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8" "$root/.github/workflows/test.yml" && ! grep -q "checksums.txt" "$root/.github/workflows/test.yml"'

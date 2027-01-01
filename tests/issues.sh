@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the "File the issues" step of review.yml against a fake gh and checks what it would file.
+# Runs the "File the issues" step of audit.yml against a fake gh and checks what it would file.
 set -euo pipefail
 
 . "$(dirname "$0")/lib.sh"
@@ -69,7 +69,7 @@ run_step() {
   : > "$work/summary.md"
   rc=0
   PATH="$work/bin:$PATH" RUNNER_TEMP="$work/rt" GH_TOKEN=t MAX_ISSUES="$max" MODEL=swe-2-1-max REPO=o/r SHA=abc123 SERVER_URL="$server" \
-    RUN_URL=https://github.com/o/r/actions/runs/9 GITHUB_STEP_SUMMARY="$work/summary.md" \
+    RUN_URL=https://github.com/o/r/actions/runs/9 GITHUB_STEP_SUMMARY="$work/summary.md" STOPPED="${stopped:-}" \
     bash -eo pipefail "$work/step.sh" > "$work/step.out" 2>&1 || rc=$?
   creates=$(cat "$FAKE/creates")
 }
@@ -102,7 +102,7 @@ check "a new finding: the issue is created with its title and the label" \
 check "a new finding: existing issues are listed through every page, open and closed, by label" \
   'grep -qF "api${tab}--paginate${tab}repos/o/r/issues?state=all&labels=devin-review&per_page=100${tab}--jq${tab}" "$FAKE/calls"'
 check "a new finding: the summary says what happened" \
-  'grep -qx "devin-review: 1 findings, 1 filed, 0 skipped as already filed, 0 left over because of the limit of 10, 0 failed" "$work/summary.md" && grep -qx "devin-review: 1 findings, 1 filed, 0 skipped as already filed, 0 left over because of the limit of 10, 0 failed" "$work/step.out"'
+  'grep -qx "devin-audit: 1 findings, 1 filed, 0 skipped as already filed, 0 left over because of the limit of 10, 0 failed" "$work/summary.md" && grep -qx "devin-audit: 1 findings, 1 filed, 0 skipped as already filed, 0 left over because of the limit of 10, 0 failed" "$work/step.out"'
 
 run_step "$(list "$(finding "docs/my file.md" 4 low "Title E" "Body E")")"
 check "a path with a space: the link is percent-encoded" \
@@ -121,7 +121,7 @@ labels=devin-review
 labels=$'bug\ndevin-review-old'
 run_step "$(list "$A")"
 check "only a similar label exists: the label is created, with a description" \
-  '[ "$rc" = 0 ] && grep -qF "label${tab}create${tab}devin-review${tab}-R${tab}o/r${tab}--description${tab}Findings from the devin-review workflow${tab}" "$FAKE/calls"'
+  '[ "$rc" = 0 ] && grep -qF "label${tab}create${tab}devin-review${tab}-R${tab}o/r${tab}--description${tab}Findings from the devin-audit workflow${tab}" "$FAKE/calls"'
 
 labels=
 run_step "$(list "$A")"
@@ -160,7 +160,7 @@ run_step "$(list "$A" "$B" "$C")"
 check "fingerprints in an open and a closed issue: both findings are skipped, the third is filed" \
   '[ "$rc" = 0 ] && [ "$creates" = 1 ] && [ "$(title_n 1)" = "Title C" ]'
 check "fingerprints in an open and a closed issue: the summary counts the skips" \
-  'grep -qx "devin-review: 3 findings, 1 filed, 2 skipped as already filed, 0 left over because of the limit of 10, 0 failed" "$work/summary.md"'
+  'grep -qx "devin-audit: 3 findings, 1 filed, 2 skipped as already filed, 0 left over because of the limit of 10, 0 failed" "$work/summary.md"'
 issues='[]'
 
 # A body that carries another finding's marker must neither hide that finding nor be read back as it.
@@ -200,7 +200,7 @@ run_step "$(list "$B" "$A" "$C" "$D")"
 check "MAX_ISSUES=2 over four findings: two issues, the two high ones, in input order" \
   '[ "$rc" = 0 ] && [ "$creates" = 2 ] && [ "$(title_n 1)" = "Title A" ] && [ "$(title_n 2)" = "Title D" ]'
 check "MAX_ISSUES=2 over four findings: the summary counts what was left over" \
-  'grep -qx "devin-review: 4 findings, 2 filed, 0 skipped as already filed, 2 left over because of the limit of 2, 0 failed" "$work/summary.md"'
+  'grep -qx "devin-audit: 4 findings, 2 filed, 0 skipped as already filed, 2 left over because of the limit of 2, 0 failed" "$work/summary.md"'
 max=3
 run_step "$(list "$B" "$A" "$C" "$D")"
 check "MAX_ISSUES=3: high, high, then medium before low" \
@@ -228,7 +228,7 @@ create_rc=$'1\n'
 run_step "$(list "$A" "$B" "$C")"
 check "the first create fails: the other two are still attempted" '[ "$creates" = 3 ]'
 check "the first create fails: the step exits non-zero with an error annotation" '[ "$rc" = 1 ] && grep -q "^::error::.*$fp_a" "$work/step.out"'
-check "the first create fails: the summary counts it" 'grep -qx "devin-review: 3 findings, 2 filed, 0 skipped as already filed, 0 left over because of the limit of 10, 1 failed" "$work/summary.md"'
+check "the first create fails: the summary counts it" 'grep -qx "devin-audit: 3 findings, 2 filed, 0 skipped as already filed, 0 left over because of the limit of 10, 1 failed" "$work/summary.md"'
 create_rc=
 
 run_step '[]'
@@ -285,5 +285,13 @@ check "60001 characters of @a: cut to 65536 with the footer intact" 'cut_ok'
 run_step "$(list "$(finding src/a.txt 3 high "Title A" "$(repeat '<!--' 15000)")")"
 check "60000 characters of <!--: cut to 65536 with the footer intact, no marker from the model" \
   'cut_ok && [ "$(grep -o "<!--" "$FAKE/body.1" | wc -l)" = 1 ]'
+
+stopped=true
+run_step "$(list "$A" "$B")"
+check "a review that stopped: its findings are filed first, then the step fails saying the audit did not finish" \
+  '[ "$rc" = 1 ] && [ "$creates" = 2 ] && grep -qx "::error::Devin did not finish the audit; the files it did not reach were not reviewed (see the review job'"'"'s warning)" "$work/step.out"'
+stopped=
+run_step "$(list "$A" "$B")"
+check "a review that finished: exits 0" '[ "$rc" = 0 ] && [ "$creates" = 2 ]'
 
 finish

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the "Check the inputs" step of review.yml with every combination of bad inputs.
+# Runs the "Check the inputs" step of audit.yml with every combination of bad inputs.
 set -euo pipefail
 
 . "$(dirname "$0")/lib.sh"

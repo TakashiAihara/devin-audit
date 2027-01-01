@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the "Run Devin" step of review.yml with a fake docker, which runs the script handed to the
+# Runs the "Run Devin" step of audit.yml with a fake docker, which runs the script handed to the
 # container on this machine with the container's /devin-home mapped to the real mount source,
 # and fake npm, timeout, devin, chown and id. Nothing here starts a container or calls Devin.
 set -euo pipefail
@@ -42,12 +42,12 @@ EOF
 cat > "$work/bin/devin" <<'EOF'
 #!/usr/bin/env bash
 # The n-th call takes its exit code and stderr from the n-th line of $FAKE/devin_script, as
-# "<rc>|<stderr>"; a "<rc>|<stderr>|<reply>" line also sets the reply.
+# "<rc>|<stderr>"; a "<rc>|<stderr>|<reply>" line also sets the reply, with \n for a line break.
 { printf '%s\t' "$@"; printf '\n'; } >> "$FAKE/devin_calls"
 n=$(wc -l < "$FAKE/devin_calls")
 cat > "$FAKE/devin_stdin.$n"
 IFS='|' read -r rc err reply < <(sed -n "${n}p" "$FAKE/devin_script")
-printf '%s' "${reply-}"
+printf '%b' "${reply-}"
 printf '%s\n' "$err" >&2
 exit "$rc"
 EOF
@@ -56,7 +56,7 @@ chmod +x "$work/bin/"*
 # run_step [devin's answers, one "<rc>|<stderr>[|<reply>]" per line] [npm fails when non-empty]
 run_step() {
   export FAKE="$work/fake"
-  rm -rf "$FAKE" "$work/rt"; mkdir -p "$FAKE" "$work/rt/devin-review/home"
+  rm -rf "$FAKE" "$work/rt"; mkdir -p "$FAKE" "$work/rt/devin-audit/home"
   : > "$FAKE/docker_calls"; : > "$FAKE/npm_calls"; : > "$FAKE/timeout_calls"; : > "$FAKE/devin_calls"; : > "$FAKE/chown_calls"
   printf '%s' "${1:-}" > "$FAKE/devin_script"
   printf '%s' "${2:-}" > "$FAKE/npm_rc"
@@ -66,7 +66,7 @@ run_step() {
   devin_n=$(wc -l < "$FAKE/devin_calls")
 }
 tab=$'\t'
-home="$work/rt/devin-review/home"
+home="$work/rt/devin-audit/home"
 msg='The model ended its turn without a response'
 # chowned: the home was handed back exactly once, to the uid and gid the outer step read.
 chowned() { [ "$(cat "$FAKE/chown_calls")" = "-R${tab}4242:4343${tab}$home${tab}" ]; }
@@ -74,7 +74,7 @@ chowned() { [ "$(cat "$FAKE/chown_calls")" = "-R${tab}4242:4343${tab}$home${tab}
 run_step $'0||[]\n'
 check "one good attempt: exits 0 and Devin is called once" '[ "$rc" = 0 ] && [ "$devin_n" = 1 ]'
 check "one good attempt: the reply is what Devin wrote to stdout" '[ "$(cat "$home/out/reply.md")" = "[]" ]'
-prefix="run${tab}--rm${tab}-v${tab}$work/rt/devin-review/repo:/repo:ro${tab}-v${tab}$home:/devin-home${tab}-e${tab}HOME=/devin-home${tab}-e${tab}XDG_CONFIG_HOME=/devin-home/.config${tab}-e${tab}XDG_DATA_HOME=/devin-home/.local/share${tab}-w${tab}/repo${tab}node:22@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63${tab}bash${tab}-c${tab}"
+prefix="run${tab}--rm${tab}-v${tab}$work/rt/devin-audit/repo:/repo:ro${tab}-v${tab}$home:/devin-home${tab}-e${tab}HOME=/devin-home${tab}-e${tab}XDG_CONFIG_HOME=/devin-home/.config${tab}-e${tab}XDG_DATA_HOME=/devin-home/.local/share${tab}-w${tab}/repo${tab}node:22@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63${tab}bash${tab}-c${tab}"
 line=$(head -n 1 "$FAKE/docker_calls")
 check "one good attempt: docker gets exactly the specified arguments before the command" '[ "${line:0:${#prefix}}" = "$prefix" ]'
 check "one good attempt: the container runs as root and the repository mount is the export, not the workspace" \
@@ -169,5 +169,34 @@ for code in 124 137; do
   check "exit $code with a reply and a refused key in stderr: fails with $code, the only error names why" \
     '[ "$rc" = "$code" ] && [ "$(grep "::error::" "$work/step.out")" = "$ended" ]'
 done
+
+block='I read 5 files.\n```json\n[{"a": 1}]\n```\nReading on.'
+stopped_warning() { grep -qx "::warning::Devin did not finish the audit (exit $1); the findings it wrote before it stopped are filed" "$work/step.out"; }
+for code in 124 137 2; do
+  run_step "$code|boom|$block"
+  check "exit $code after a closed json block: exits 0 with a warning, no error, the reply is kept" \
+    '[ "$rc" = 0 ] && [ "$devin_n" = 1 ] && ! grep -q "::error::" "$work/step.out" && stopped_warning "$code" && grep -qxF "[{\"a\": 1}]" "$home/out/reply.md"'
+  check "exit $code after a closed json block: the stopped marker is left for the findings step" '[ -e "$home/out/stopped" ]'
+  check "exit $code after a closed json block: the home is handed back" 'chowned'
+done
+run_step "1|$msg|$block"$'\n0||[]\n'
+check "the retried message after a closed json block: not retried, so the blocks are not overwritten, and kept as stopped" \
+  '[ "$rc" = 0 ] && [ "$devin_n" = 1 ] && stopped_warning 1 && [ -e "$home/out/stopped" ]'
+run_step "0||$block"
+check "exit 0 after a closed json block but no done line: kept as stopped" '[ "$rc" = 0 ] && stopped_warning 0 && [ -e "$home/out/stopped" ]'
+run_step '0||```JSON\n[]\n```\nEND OF REVIEW\n'
+check "exit 0 with an upper-case JSON block and the done line: finished, no warning, no marker" \
+  '[ "$rc" = 0 ] && ! grep -q "::warning::" "$work/step.out" && [ ! -e "$home/out/stopped" ]'
+run_step '124||I read 5 files.\n```json\n[{"a": 1}'
+check "exit 124 inside a json block that never closed: fails with 124 and leaves no marker" \
+  '[ "$rc" = 124 ] && grep -qx "::error::Devin timed out after 40 minutes" "$work/step.out" && [ ! -e "$home/out/stopped" ]'
+run_step '124||```text\n[{"a": 1}]\n```\n'
+check "exit 124 after a closed block of another language: fails with 124, it is not a findings block" \
+  '[ "$rc" = 124 ] && [ ! -e "$home/out/stopped" ]'
+run_step '124||```\n[{"a": 1}]\n```\n'
+check "exit 124 after a closed block with no language: fails with 124" '[ "$rc" = 124 ] && [ ! -e "$home/out/stopped" ]'
+mkdir -p "$home/out"; : > "$home/out/stopped"
+PATH="$work/bin:$PATH" RUNNER_TEMP="$work/rt" MODEL=m DEVIN_VERSION=3000.17.27 bash -eo pipefail "$work/step.sh" > /dev/null 2>&1 <<< SENTINEL || true
+check "a stopped marker left from before: removed by a run that finished" '[ ! -e "$home/out/stopped" ]'
 
 finish
