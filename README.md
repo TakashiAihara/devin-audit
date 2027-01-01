@@ -21,7 +21,7 @@ It started as the whole-repository review of [devin-review](https://github.com/T
 
 ## Use
 
-1. Create a Devin personal access token and add it as the repository secret `DEVIN_API_KEY`. It carries your full permissions: create it with an expiry (see Security).
+1. Create a Devin personal access token and add it as the repository secret `DEVIN_API_PAT`. It carries your full permissions: create it with an expiry (see Security).
 2. Add a workflow, for example `.github/workflows/devin-audit.yml`:
 
 ```yaml
@@ -44,7 +44,7 @@ jobs:
     with:
       model: swe-2-flash-max
     secrets:
-      DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+      DEVIN_API_PAT: ${{ secrets.DEVIN_API_PAT }}
 ```
 
 The review job lists the issues already filed (`issues: read`) and the job that files them writes (`issues: write`). Granting `issues: write` to the calling job, as above, covers both.
@@ -75,7 +75,7 @@ Devin can send its OpenTelemetry log events to an OTLP/HTTP endpoint of yours, f
       model: swe-2-flash-max
       otel-logs-endpoint: ${{ vars.OTEL_LOGS_ENDPOINT }}
     secrets:
-      DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+      DEVIN_API_PAT: ${{ secrets.DEVIN_API_PAT }}
       OTEL_AUTHORIZATION: ${{ secrets.OTEL_AUTHORIZATION }}
 ```
 
