@@ -23,4 +23,4 @@ jobs:
     with:
       model: ${{ inputs.model }}
     secrets:
-      DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+      DEVIN_API_PAT: ${{ secrets.DEVIN_API_PAT }}

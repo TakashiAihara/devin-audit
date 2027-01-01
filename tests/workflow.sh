@@ -24,12 +24,14 @@ check "File the issues: gets the server URL of the running instance through env"
 
 for step in "Check the inputs" "Write the Devin home" "Collect the logs"; do
   check "$step: gets both secrets through env" \
-    '[ "$(env_of review "$step" DEVIN_API_KEY)" = "\${{ secrets.DEVIN_API_KEY }}" ] && [ "$(env_of review "$step" OTEL_AUTHORIZATION)" = "\${{ secrets.OTEL_AUTHORIZATION }}" ]'
+    '[ "$(env_of review "$step" DEVIN_API_PAT)" = "\${{ secrets.DEVIN_API_PAT }}" ] && [ "$(env_of review "$step" OTEL_AUTHORIZATION)" = "\${{ secrets.OTEL_AUTHORIZATION }}" ]'
 done
 for step in "Check the inputs" "Write the Devin home" "Collect the logs"; do
   check "$step: gets the endpoint through env" '[ "$(env_of review "$step" OTEL_LOGS_ENDPOINT)" = "\${{ inputs.otel-logs-endpoint }}" ]'
 done
 check "Write the Devin home: gets the repository through env" '[ "$(env_of review "Write the Devin home" REPO)" = "\${{ github.repository }}" ]'
+check "the call accepts the secrets DEVIN_API_PAT and OTEL_AUTHORIZATION, no other, and requires neither" \
+  '[ "$(y ".on.workflow_call.secrets | to_entries | map(.key + \"=\" + (.value.required | tostring)) | join(\",\")")" = "DEVIN_API_PAT=false,OTEL_AUTHORIZATION=false" ]'
 
 names=$(y '.jobs.review.steps[].name | select(. != null)' | tr '\n' ',')
 check "review job: the repository is exported before Devin runs and the issues are listed before the home is written" \
@@ -42,6 +44,8 @@ check "the workflow and its artifacts are named for devin-audit" \
 sa="$root/.github/workflows/self-audit.yml"
 check "self-audit: calls audit.yml and has no schedule" \
   '[ "$(yq ".jobs.review.uses" "$sa")" = ./.github/workflows/audit.yml ] && [ "$(yq ".on | has(\"schedule\")" "$sa")" = false ]'
+check "self-audit: passes the Devin token as DEVIN_API_PAT" \
+  '[ "$(yq ".jobs.review.secrets.DEVIN_API_PAT" "$sa")" = "\${{ secrets.DEVIN_API_PAT }}" ]'
 check "dependabot: updates GitHub Actions" '[ "$(yq ".updates[].\"package-ecosystem\"" "$root/.github/dependabot.yml")" = github-actions ]'
 check "test.yml: the actionlint archive is checked against a checksum written in the workflow" \
   'grep -qF "ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8" "$root/.github/workflows/test.yml" && ! grep -q "checksums.txt" "$root/.github/workflows/test.yml"'
@@ -49,7 +53,7 @@ check "test.yml: every test script runs" \
   '[ "$(ls "$root"/tests/*.sh | grep -v "/lib.sh$" | xargs -n1 basename | LC_ALL=C sort | tr "\n" " ")" = "$(grep -o "bash tests/[a-z]*.sh" "$root/.github/workflows/test.yml" | sed "s#bash tests/##" | LC_ALL=C sort | tr "\n" " ")" ]'
 
 # lib.sh runs in a fresh bash that inherits the variables a runner exports.
-left=$(RUNNER_TEMP=a GITHUB_WORKSPACE=b GITHUB_OUTPUT=c GITHUB_STEP_SUMMARY=d DEVIN_API_KEY=e OTEL_LOGS_ENDPOINT=f OTEL_AUTHORIZATION=g bash -c '. "$1"; echo "[${RUNNER_TEMP-}${GITHUB_WORKSPACE-}${GITHUB_OUTPUT-}${GITHUB_STEP_SUMMARY-}${DEVIN_API_KEY-}${OTEL_LOGS_ENDPOINT-}${OTEL_AUTHORIZATION-}]"' _ "$root/tests/lib.sh")
+left=$(RUNNER_TEMP=a GITHUB_WORKSPACE=b GITHUB_OUTPUT=c GITHUB_STEP_SUMMARY=d DEVIN_API_PAT=e OTEL_LOGS_ENDPOINT=f OTEL_AUTHORIZATION=g bash -c '. "$1"; echo "[${RUNNER_TEMP-}${GITHUB_WORKSPACE-}${GITHUB_OUTPUT-}${GITHUB_STEP_SUMMARY-}${DEVIN_API_PAT-}${OTEL_LOGS_ENDPOINT-}${OTEL_AUTHORIZATION-}]"' _ "$root/tests/lib.sh")
 check "lib.sh: the runner variables a parent exports are not inherited by the steps" '[ "$left" = "[]" ]'
 
 finish

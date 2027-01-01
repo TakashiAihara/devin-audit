@@ -9,7 +9,7 @@ extract review "Check the inputs"
 run_step() {
   : > "$work/output"
   rc=0
-  MODEL="$1" DEVIN_API_KEY="$2" MAX_ISSUES="$3" DEVIN_VERSION="$4" OTEL_LOGS_ENDPOINT="${5:-}" OTEL_AUTHORIZATION="${6:-}" GITHUB_OUTPUT="$work/output" \
+  MODEL="$1" DEVIN_API_PAT="$2" MAX_ISSUES="$3" DEVIN_VERSION="$4" OTEL_LOGS_ENDPOINT="${5:-}" OTEL_AUTHORIZATION="${6:-}" GITHUB_OUTPUT="$work/output" \
     bash -eo pipefail "$work/step.sh" > "$work/step.out" 2>&1 || rc=$?
 }
 # rejects <name> <model> <secret> <max-issues> <devin-version> <text the error must contain>
@@ -30,7 +30,7 @@ run_step swe-2-1-max SECRETVALUE 250 12345.678.9
 check "max-issues 250 and a long version: accepted" '[ "$rc" = 0 ]'
 
 rejects "an empty model" '' SECRETVALUE 10 3000.17.27 "The model input is empty"
-rejects "an empty secret" swe-2-1-max '' 10 3000.17.27 "DEVIN_API_KEY is empty"
+rejects "an empty secret" swe-2-1-max '' 10 3000.17.27 "DEVIN_API_PAT is empty"
 run_step swe-2-1-max SECRETVALUE x 3000.17.27
 check "a rejected input never prints the secret" '! grep -q "SECRETVALUE" "$work/step.out"'
 
